@@ -1,0 +1,111 @@
+---
+- name: Configure Minecraft Server
+  hosts: all
+  become: true
+  vars:
+    ecr_image: "166450455003.dkr.ecr.us-east-1.amazonaws.com/cs312-minecraft:mc-1.20.4-build1"
+    minecraft_version: "1.20.4"
+    s3_bucket: "cs312-minecraft-166450455003"
+    data_dir: "/opt/minecraft/data"
+
+  tasks:
+    - name: Install prerequisites
+      apt:
+        name:
+          - ca-certificates
+          - curl
+          - unzip
+          - python3-pip
+        state: present
+        update_cache: true
+
+    - name: Add Docker GPG key
+      shell: |
+        install -m 0755 -d /etc/apt/keyrings
+        curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+        chmod a+r /etc/apt/keyrings/docker.asc
+      args:
+        creates: /etc/apt/keyrings/docker.asc
+
+    - name: Add Docker apt repository
+      shell: |
+        echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo $VERSION_CODENAME) stable" > /etc/apt/sources.list.d/docker.list
+      args:
+        creates: /etc/apt/sources.list.d/docker.list
+
+    - name: Install Docker
+      apt:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+          - docker-compose-plugin
+        state: present
+        update_cache: true
+
+    - name: Ensure Docker is running
+      service:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Install AWS CLI
+      shell: |
+        curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscliv2.zip
+        unzip -o /tmp/awscliv2.zip -d /tmp
+        /tmp/aws/install --update
+      args:
+        creates: /usr/local/bin/aws
+
+    - name: Create data directory
+      file:
+        path: "{{ data_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Restore world data from S3
+      shell: |
+        LATEST=$(aws s3 ls s3://{{ s3_bucket }}/backups/ --region us-east-1 | sort | tail -1 | awk '{print $4}')
+        if [ -n "$LATEST" ]; then
+          aws s3 cp s3://{{ s3_bucket }}/backups/$LATEST /tmp/restore.tar.gz --region us-east-1
+          tar -xzf /tmp/restore.tar.gz -C {{ data_dir }}
+          echo "Restored from $LATEST"
+        else
+          echo "No backup found, fresh world will be created"
+        fi
+      args:
+        executable: /bin/bash
+
+    - name: Authenticate Docker to ECR
+      shell: |
+        aws ecr get-login-password --region us-east-1 | \
+        docker login --username AWS --password-stdin \
+        166450455003.dkr.ecr.us-east-1.amazonaws.com
+      args:
+        executable: /bin/bash
+
+    - name: Pull Minecraft image from ECR
+      shell: docker pull {{ ecr_image }}
+
+    - name: Stop existing Minecraft container if running
+      shell: docker stop minecraft || true
+      changed_when: false
+
+    - name: Remove existing Minecraft container if present
+      shell: docker rm minecraft || true
+      changed_when: false
+
+    - name: Start Minecraft container
+      shell: |
+        docker run -d \
+          --name minecraft \
+          --restart unless-stopped \
+          -p 25565:25565 \
+          -e EULA=TRUE \
+          -e VERSION={{ minecraft_version }} \
+          -e MOTD="Andrew Gordon - CS312" \
+          -e MEMORY=2G \
+          -v {{ data_dir }}:/data \
+          {{ ecr_image }}
+      args:
+        executable: /bin/bash
