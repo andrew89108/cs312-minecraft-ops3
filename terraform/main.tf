@@ -5,6 +5,12 @@ terraform {
       version = "~> 5.0"
     }
   }
+
+  backend "s3" {
+    bucket = "cs312-minecraft-tfstate-166450455003"
+    key    = "minecraft/terraform.tfstate"
+    region = "us-east-1"
+  }
 }
 
 provider "aws" {

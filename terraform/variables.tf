@@ -5,7 +5,7 @@ variable "ami_id" {
 }
 
 variable "instance_type" {
-  description = "EC2 instance type — t3.medium required for Minecraft"
+  description = "EC2 instance type"
   type        = string
   default     = "t3.medium"
 }
@@ -28,4 +28,8 @@ variable "ecr_image" {
   default     = "166450455003.dkr.ecr.us-east-1.amazonaws.com/cs312-minecraft:mc-1.20.4-build1"
 }
 
-variable "minecraft_vers
+variable "minecraft_version" {
+  description = "Minecraft server version"
+  type        = string
+  default     = "1.20.4"
+}
